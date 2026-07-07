@@ -1,0 +1,1253 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PARTICLE // SCANNER</title>
+<style>
+  :root{
+    /* palette — neutrals + a single accent */
+    --bg:#050504;
+    --panel:rgba(9,8,7,0.88);
+    --panel2:rgba(255,255,255,0.03);
+    --line:rgba(255,255,255,0.11);
+    --text:#e9e6dd;
+    --dim:rgba(233,230,221,0.52);
+    --dim2:rgba(233,230,221,0.30);
+    --accent:#ffb020;
+    --accent-dim:rgba(255,176,32,0.35);
+    --accent-soft:rgba(255,176,32,0.08);
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "Roboto Mono", monospace;
+
+    /* type — two sizes only; hierarchy via weight, color, tracking */
+    --fs-title:12px;
+    --fs-body:11px;
+    --track-wide:0.16em;
+    --track:0.05em;
+
+    /* spacing — 4px scale */
+    --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:20px; --s6:24px;
+    --radius:4px;
+  }
+  *{ box-sizing:border-box; }
+  html,body{ height:100%; margin:0; background:var(--bg); overscroll-behavior:none; }
+  body{
+    font-family:var(--mono);
+    font-size:var(--fs-body);
+    color:var(--text);
+    -webkit-font-smoothing:antialiased;
+  }
+  #stage-wrap{ position:fixed; inset:0; overflow:hidden; background:var(--bg); }
+  canvas#stage{ position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+
+  /* signature console motion: scanline field + slow sweep */
+  .scanlines{
+    position:absolute; inset:0; pointer-events:none; mix-blend-mode:overlay; opacity:0.5;
+    background:repeating-linear-gradient(to bottom, rgba(255,255,255,0.05) 0px, rgba(255,255,255,0.05) 1px, transparent 1px, transparent 3px);
+  }
+  .sweep{
+    position:absolute; left:0; right:0; height:120px; pointer-events:none;
+    background:linear-gradient(to bottom, transparent, rgba(255,176,32,0.05), transparent);
+    animation:sweepMove 7s linear infinite;
+  }
+  @keyframes sweepMove{ 0%{ top:-120px; } 100%{ top:100%; } }
+
+  /* brand mark */
+  .mark{
+    position:fixed; top:var(--s4); left:var(--s4); z-index:5;
+    font-size:var(--fs-body); letter-spacing:var(--track-wide); color:var(--dim);
+    display:flex; align-items:center; gap:var(--s2); user-select:none;
+  }
+  .mark b{ color:var(--text); font-weight:600; }
+  .mark .dot{ width:6px; height:6px; border-radius:50%; background:var(--accent); box-shadow:0 0 8px var(--accent); animation:blink 2.4s ease-in-out infinite; }
+  @keyframes blink{ 0%,100%{ opacity:1; } 50%{ opacity:0.25; } }
+
+  /* telemetry readout */
+  .readout{
+    position:fixed; left:var(--s4); bottom:var(--s4); z-index:5;
+    font-size:var(--fs-body); color:var(--dim2); letter-spacing:var(--track);
+    line-height:1.7; pointer-events:none;
+  }
+  .readout b{ color:var(--dim); font-weight:500; }
+
+  /* console toggle */
+  #consoleToggle{
+    position:fixed; top:var(--s4); right:var(--s4); z-index:20;
+    background:var(--panel); border:1px solid var(--line); color:var(--text);
+    font-family:var(--mono); font-size:var(--fs-body); letter-spacing:var(--track-wide);
+    padding:var(--s2) var(--s3); border-radius:3px; cursor:pointer; backdrop-filter:blur(8px);
+    display:flex; align-items:center; gap:var(--s2);
+  }
+  #consoleToggle:hover{ border-color:var(--accent-dim); color:var(--accent); }
+
+  #panel{
+    position:fixed; top:0; right:0; height:100%; width:340px; max-width:92vw; z-index:15;
+    background:var(--panel); border-left:1px solid var(--line);
+    backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+    overflow-y:auto; overflow-x:hidden;
+    transform:translateX(0); transition:transform 0.25s ease;
+    padding:56px var(--s4) var(--s6);
+  }
+  #panel.hidden{ transform:translateX(100%); }
+
+  .panel-title{ font-size:var(--fs-title); font-weight:600; letter-spacing:var(--track-wide); color:var(--text); margin:0 2px 2px; }
+  .panel-sub{ font-size:var(--fs-body); letter-spacing:var(--track); color:var(--dim2); margin:0 2px var(--s5); }
+
+  details{ border:1px solid var(--line); border-radius:var(--radius); margin-bottom:var(--s2); background:var(--panel2); overflow:hidden; }
+  details > summary{
+    list-style:none; cursor:pointer; padding:var(--s3); display:flex; align-items:center; justify-content:space-between;
+    font-size:var(--fs-body); letter-spacing:var(--track-wide); color:var(--text); user-select:none;
+  }
+  details > summary::-webkit-details-marker{ display:none; }
+  summary .eyebrow{ color:var(--accent); margin-right:var(--s2); font-weight:600; }
+  summary .chev{ color:var(--dim2); transition:transform 0.15s ease; font-size:10px; }
+  details[open] summary .chev{ transform:rotate(90deg); }
+  .body{ padding:var(--s1) var(--s3) var(--s3); border-top:1px solid var(--line); }
+
+  .row{ margin:var(--s3) 0; }
+  .row .lbl{ display:flex; justify-content:space-between; font-size:var(--fs-body); color:var(--dim); margin-bottom:var(--s1); letter-spacing:var(--track); }
+  .row .lbl b{ color:var(--text); font-weight:500; }
+
+  .hint{ font-size:var(--fs-body); color:var(--dim2); letter-spacing:var(--track); margin:var(--s2) 2px 0; line-height:1.5; }
+  .hint b{ color:var(--dim); font-weight:500; }
+
+  input[type=range]{
+    -webkit-appearance:none; appearance:none; width:100%; height:3px; border-radius:2px; background:var(--line); outline:none; cursor:pointer;
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none; width:11px; height:11px; border-radius:50%; background:var(--accent); border:2px solid #0a0a0a; cursor:pointer;
+  }
+  input[type=range]::-moz-range-thumb{ width:11px; height:11px; border-radius:50%; background:var(--accent); border:2px solid #0a0a0a; cursor:pointer; }
+
+  select, input[type=text], input[type=number]{
+    width:100%; background:rgba(0,0,0,0.5); border:1px solid var(--line); color:var(--text);
+    font-family:var(--mono); font-size:var(--fs-body); padding:var(--s2); border-radius:3px; outline:none; letter-spacing:var(--track);
+  }
+  select:focus, input[type=text]:focus, input[type=number]:focus{ border-color:var(--accent-dim); }
+  input[type=number]{ -moz-appearance:textfield; text-align:center; }
+  input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner-spin-button{ -webkit-appearance:none; margin:0; }
+  .num{ width:56px; flex:0 0 auto; }
+  .lbl .num{ padding:3px 6px; }
+  .row .lbl:has(.num){ align-items:center; margin-bottom:var(--s2); }
+  .sep{ color:var(--dim2); align-self:center; font-size:var(--fs-body); }
+  .hide{ display:none !important; }
+
+  .grid2{ display:grid; grid-template-columns:1fr 1fr; gap:var(--s2); }
+  .grid3{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:var(--s2); }
+  .grid4{ display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:var(--s2); }
+  .inline{ display:flex; gap:var(--s2); align-items:center; }
+  .inline .grow{ flex:1; min-width:0; }
+
+  .btn{
+    background:transparent; border:1px solid var(--line); color:var(--text);
+    font-family:var(--mono); font-size:var(--fs-body); letter-spacing:var(--track); padding:var(--s2) var(--s1);
+    border-radius:3px; cursor:pointer; text-align:center; white-space:nowrap;
+  }
+  .btn:hover{ border-color:var(--accent-dim); color:var(--accent); }
+  .btn.active{ border-color:var(--accent); color:var(--accent); background:var(--accent-soft); }
+  .btn.wide{ width:100%; }
+  .btn.primary{ border-color:var(--accent); color:var(--accent); }
+
+  .swatch-row{ display:flex; align-items:center; justify-content:space-between; margin:var(--s3) 0; }
+  .swatch-row .lbl{ font-size:var(--fs-body); color:var(--dim); letter-spacing:var(--track); }
+  input[type=color]{
+    width:34px; height:24px; border:1px solid var(--line); border-radius:3px; background:none; padding:0; cursor:pointer;
+  }
+
+  .pal{ height:30px; border-radius:3px; border:1px solid var(--line); cursor:pointer; padding:0; overflow:hidden; position:relative; display:flex; }
+  .pal:hover{ border-color:var(--accent-dim); }
+  .pal.active{ border-color:var(--accent); }
+  .pal i{ flex:1; display:block; }
+  .pal span{ position:absolute; inset:auto 0 0 0; font-size:var(--fs-body); text-align:center; letter-spacing:var(--track); color:var(--dim); background:rgba(0,0,0,0.55); }
+
+  .demo-thumbs{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:var(--s2); margin-top:var(--s2); }
+  .demo-thumbs button{
+    border:1px solid var(--line); background:rgba(0,0,0,0.4); border-radius:3px; padding:0; overflow:hidden;
+    height:52px; cursor:pointer; position:relative;
+  }
+  .demo-thumbs button canvas{ width:100%; height:100%; display:block; }
+  .demo-thumbs button:hover{ border-color:var(--accent-dim); }
+  .demo-thumbs button span{
+    position:absolute; bottom:0; left:0; right:0; font-size:var(--fs-body); letter-spacing:var(--track); text-align:center;
+    background:rgba(0,0,0,0.65); color:var(--dim); padding:2px 0;
+  }
+
+  .upload-btn{
+    display:block; width:100%; text-align:center; border:1px dashed var(--line); border-radius:var(--radius);
+    padding:var(--s4) var(--s2); font-size:var(--fs-body); letter-spacing:var(--track); color:var(--dim); cursor:pointer;
+  }
+  .upload-btn:hover{ border-color:var(--accent-dim); color:var(--accent); }
+
+  ::-webkit-scrollbar{ width:8px; }
+  ::-webkit-scrollbar-thumb{ background:var(--line); border-radius:4px; }
+  ::-webkit-scrollbar-track{ background:transparent; }
+
+  @media (prefers-reduced-motion: reduce){ .sweep{ animation:none; } .mark .dot{ animation:none; } }
+  @media (max-width:640px){ .mark{ display:none; } }
+</style>
+</head>
+<body>
+
+<div id="stage-wrap">
+  <canvas id="stage"></canvas>
+  <div class="scanlines"></div>
+  <div class="sweep"></div>
+</div>
+
+<div class="mark"><span class="dot"></span><b>PARTICLE</b> // SCANNER</div>
+<div class="readout" id="readout">GRID <b id="rGrid">—×—</b> &nbsp; CELL <b id="rCell">—</b>px &nbsp; SPAN <b id="rCount">0</b> &nbsp; FPS <b id="rFps">0</b></div>
+
+<button id="consoleToggle">☰ CONSOLE</button>
+
+<div id="panel">
+  <div class="panel-title">[ CONSOLE ]</div>
+  <div class="panel-sub">a playground for animated ascii art</div>
+
+  <details open>
+    <summary><span><span class="eyebrow">SRC</span>source</span><span class="chev">▸</span></summary>
+    <div class="body">
+      <label class="upload-btn" for="fileInput">↑ upload image</label>
+      <input type="file" id="fileInput" accept="image/*" style="display:none">
+      <div class="row">
+        <div class="lbl"><span>type → image</span></div>
+        <div class="inline">
+          <input type="text" id="textSrc" class="grow" value="ASCII" maxlength="14" placeholder="a word">
+          <button class="btn" id="textSrcBtn" style="width:64px;">render</button>
+        </div>
+      </div>
+      <div class="demo-thumbs" id="demoThumbs"></div>
+    </div>
+  </details>
+
+  <details open>
+    <summary><span><span class="eyebrow">CANVAS</span>frame</span><span class="chev">▸</span></summary>
+    <div class="body">
+      <div class="row">
+        <div class="lbl"><span>aspect</span></div>
+        <div class="grid3" id="canvasPresets">
+          <button class="btn" data-cv="fit">fit</button>
+          <button class="btn" data-cv="1:1">1:1</button>
+          <button class="btn" data-cv="16:9">16:9</button>
+          <button class="btn" data-cv="9:16">9:16</button>
+          <button class="btn" data-cv="4:5">4:5</button>
+          <button class="btn" data-cv="custom">custom</button>
+        </div>
+      </div>
+      <div class="row hide" id="customDims">
+        <div class="lbl"><span>custom size (px)</span></div>
+        <div class="inline">
+          <input type="number" id="canvasW" class="num grow" min="64" max="4096" step="1" value="1080">
+          <span class="sep">×</span>
+          <input type="number" id="canvasH" class="num grow" min="64" max="4096" step="1" value="1080">
+        </div>
+      </div>
+      <div class="row">
+        <div class="lbl"><span>console overlay</span></div>
+        <div class="grid2">
+          <button class="btn" id="fxScan">scanlines</button>
+          <button class="btn" id="fxSweep">sweep scan</button>
+        </div>
+      </div>
+    </div>
+  </details>
+
+  <details open>
+    <summary><span><span class="eyebrow">GRID</span>sampling</span><span class="chev">▸</span></summary>
+    <div class="body">
+      <div class="row">
+        <div class="lbl"><span>cell size (px)</span><input type="number" id="cellSizeNum" class="num" min="0.1" max="64" step="0.1" value="4"></div>
+        <input type="range" id="cellSize" min="0.1" max="24" step="0.1" value="4">
+        <div class="hint hide" id="cellCapHint"></div>
+      </div>
+      <div class="row">
+        <div class="lbl"><span>threshold</span><b id="v_thresh">0.12</b></div>
+        <input type="range" id="threshold" min="0" max="0.6" step="0.01" value="0.12">
+      </div>
+      <div class="row">
+        <div class="lbl"><span>contrast</span><b id="v_contrast">1.50</b></div>
+        <input type="range" id="contrast" min="0.4" max="3" step="0.05" value="1.5">
+      </div>
+      <div class="row">
+        <div class="lbl"><span>brightness</span><b id="v_bright">0.00</b></div>
+        <input type="range" id="brightness" min="-0.5" max="0.5" step="0.01" value="0">
+      </div>
+      <div class="row">
+        <div class="lbl"><span>gamma</span><b id="v_gamma">1.00</b></div>
+        <input type="range" id="gamma" min="0.3" max="2.5" step="0.05" value="1">
+      </div>
+      <div class="row">
+        <div class="lbl"><span>fit scale</span><b id="v_fit">0.92</b></div>
+        <input type="range" id="fitScale" min="0.4" max="1" step="0.01" value="0.92">
+      </div>
+    </div>
+  </details>
+
+  <details open>
+    <summary><span><span class="eyebrow">STYLE</span>particle form</span><span class="chev">▸</span></summary>
+    <div class="body">
+      <div class="grid3" id="styleButtons">
+        <button class="btn" data-style="auto">auto</button>
+        <button class="btn" data-style="dots">dots</button>
+        <button class="btn" data-style="plus">plus</button>
+        <button class="btn" data-style="ascii">ascii</button>
+        <button class="btn" data-style="braille">braille</button>
+        <button class="btn" data-style="blocks">blocks</button>
+      </div>
+      <div class="row">
+        <div class="lbl"><span>ascii ramp (dark→light)</span></div>
+        <input type="text" id="ramp" value=" .:-=+*#%@" maxlength="20">
+      </div>
+      <div class="row">
+        <div class="lbl"><span>size range</span><b><span id="v_minsize">0.40</span>–<span id="v_maxsize">1.10</span></b></div>
+        <div class="grid2">
+          <input type="range" id="minSize" min="0" max="1.5" step="0.05" value="0.4">
+          <input type="range" id="maxSize" min="0.2" max="2" step="0.05" value="1.1">
+        </div>
+      </div>
+      <div class="row">
+        <div class="lbl"><span>palette</span></div>
+        <div class="grid4" id="palettes"></div>
+      </div>
+      <div class="swatch-row"><span class="lbl">background</span><input type="color" id="bgColor" value="#050504"></div>
+      <div class="swatch-row"><span class="lbl">foreground</span><input type="color" id="fgColor" value="#e9e6dd"></div>
+      <div class="swatch-row"><span class="lbl">accent</span><input type="color" id="accColor" value="#ffb020"></div>
+    </div>
+  </details>
+
+  <details open>
+    <summary><span><span class="eyebrow">MOTION</span>animation preset</span><span class="chev">▸</span></summary>
+    <div class="body">
+      <select id="presetSelect">
+        <option value="static">Static — still frame</option>
+        <option value="flow" selected>Outward Flow — drifting embers</option>
+        <option value="rain">ASCII Rain — matrix reveal</option>
+        <option value="swirl">Swirl + Wind — vortex drift</option>
+        <option value="assemble">Assemble — fly-in / out</option>
+        <option value="breathe">Breathe — pulse & flicker</option>
+        <option value="ripple">Ripple — radial wave</option>
+        <option value="wave">Wave — ocean sway</option>
+        <option value="orbit">Orbit — cells circle home</option>
+        <option value="fire">Ember Rise — upward flames</option>
+        <option value="glitch">Glitch — datamosh bands</option>
+        <option value="typewriter">Scan-In — reading-order reveal</option>
+      </select>
+      <div class="row">
+        <div class="lbl"><span>speed</span><b id="v_speed">1.00×</b></div>
+        <input type="range" id="speed" min="0.1" max="3" step="0.05" value="1">
+      </div>
+      <div class="row">
+        <div class="lbl"><span>intensity</span><b id="v_intensity">1.00×</b></div>
+        <input type="range" id="intensity" min="0.1" max="3" step="0.05" value="1">
+      </div>
+      <div class="grid2" style="margin-top:var(--s3);">
+        <button class="btn wide" id="playPause">❚❚ pause</button>
+        <button class="btn wide" id="resetBtn">↺ reset</button>
+      </div>
+    </div>
+  </details>
+
+  <details open>
+    <summary><span><span class="eyebrow">INTERACT</span>cursor &amp; click</span><span class="chev">▸</span></summary>
+    <div class="body">
+      <div class="grid3" id="interactButtons">
+        <button class="btn" data-int="none">none</button>
+        <button class="btn" data-int="magnet">magnet</button>
+        <button class="btn" data-int="shockwave">shockwave</button>
+        <button class="btn" data-int="spotlight">spotlight</button>
+        <button class="btn" data-int="scramble">scramble</button>
+        <button class="btn" data-int="wake">wake</button>
+      </div>
+      <div class="row">
+        <div class="lbl"><span>radius</span><b id="v_intradius">150px</b></div>
+        <input type="range" id="intRadius" min="40" max="400" step="10" value="150">
+      </div>
+      <div class="hint" id="interactHint">layers on top of any motion preset.</div>
+    </div>
+  </details>
+
+  <details open>
+    <summary><span><span class="eyebrow">OUT</span>capture &amp; luck</span><span class="chev">▸</span></summary>
+    <div class="body">
+      <button class="btn wide primary" id="randomBtn">✦ surprise me</button>
+      <div class="grid2" style="margin-top:var(--s2);">
+        <button class="btn wide" id="saveBtn">⬇ frame .png</button>
+        <button class="btn wide" id="saveTxtBtn">⬇ art .txt</button>
+      </div>
+      <div class="hint">keys — <b>space</b> play · <b>r</b> random · <b>s</b> png · <b>c</b> console</div>
+    </div>
+  </details>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ---------- setup ---------- */
+  const stage = document.getElementById('stage');
+  const ctx = stage.getContext('2d', { alpha:false });
+  const sampleCanvas = document.createElement('canvas');
+  const sctx = sampleCanvas.getContext('2d', { willReadFrequently:true });
+  const MONO = getComputedStyle(document.body).fontFamily;
+
+  let stageW=0, stageH=0, dpr=Math.min(2, window.devicePixelRatio||1);
+  let sourceCanvas = null;
+  let particles = [];
+  let cellMap = new Map();
+  let gridMeta = { cols:0, rows:0, cellPx:8, cx:0, cy:0, maxDist:1, drawX:0, drawY:0, drawW:0, drawH:0 };
+  let reveal = new Float32Array(0);
+  let rainCols = [];
+  const MAX_CELLS = 200000;
+  const DEFAULT_RAMP = ' .:-=+*#%@';
+  const BRAILLE_RAMP = '\u2800\u2804\u2806\u2812\u2816\u2836\u283e\u283f\u28bf\u28ff';
+  const BLOCK_RAMP   = ' \u2591\u2592\u2593\u2588';
+
+  const mouse = { x:-9999, y:-9999, active:false, dir:1 };
+
+  const DEFAULTS = {
+    cellSize:4, threshold:0.12, contrast:1.5, brightness:0, gamma:1, fitScale:0.92,
+    style:'auto', ramp:DEFAULT_RAMP, minSize:0.4, maxSize:1.1,
+    bg:'#050504', fg:'#e9e6dd', accent:'#ffb020',
+    preset:'flow', speed:1, intensity:1, playing:true,
+    canvasPreset:'fit', canvasW:1080, canvasH:1080,
+    fxScan:true, fxSweep:false,
+    interact:'none', intRadius:150
+  };
+  const cfg = Object.assign({}, DEFAULTS);
+
+  const RATIOS = { '1:1':[1,1], '16:9':[16,9], '9:16':[9,16], '4:5':[4,5] };
+  let curFrame = { x:0, y:0, w:0, h:0 };
+
+  function darken(hex, f){
+    const h = (hex||'#000').replace('#',''); const n = parseInt(h.length===3 ? h.replace(/(.)/g,'$1$1') : h, 16);
+    const r = Math.round(((n>>16)&255)*f), g = Math.round(((n>>8)&255)*f), b = Math.round((n&255)*f);
+    return 'rgb('+r+','+g+','+b+')';
+  }
+
+  function computeFrame(){
+    if(cfg.canvasPreset === 'fit') return { x:0, y:0, w:stageW, h:stageH };
+    const margin = 0.94;
+    const availW = stageW*margin, availH = stageH*margin;
+    let w, h;
+    if(cfg.canvasPreset === 'custom'){
+      const aw = Math.max(1, cfg.canvasW), ah = Math.max(1, cfg.canvasH);
+      const scale = Math.min(1, availW/aw, availH/ah);
+      w = aw*scale; h = ah*scale;
+    } else {
+      const r = RATIOS[cfg.canvasPreset] || [1,1];
+      const ar = r[0]/r[1];
+      if(availW/availH > ar){ h = availH; w = h*ar; } else { w = availW; h = w/ar; }
+    }
+    return { x:(stageW-w)/2, y:(stageH-h)/2, w, h };
+  }
+
+  const autoStyleMap = {
+    static:'dots', flow:'dots', rain:'ascii', swirl:'plus', assemble:'dots',
+    breathe:'ascii', ripple:'plus', wave:'dots', orbit:'plus', fire:'ascii',
+    glitch:'ascii', typewriter:'ascii'
+  };
+
+  const PALETTES = {
+    amber:    { bg:'#050504', fg:'#e9e6dd', accent:'#ffb020' },
+    mono:     { bg:'#060606', fg:'#e8e8e8', accent:'#e8e8e8' },
+    phosphor: { bg:'#020602', fg:'#7fe08a', accent:'#c8ffcf' },
+    cyan:     { bg:'#04080a', fg:'#d6e7ea', accent:'#38cfd6' }
+  };
+
+  const MOTION_KEYS = ['flow','rain','swirl','assemble','breathe','ripple','wave','orbit','fire','glitch','typewriter'];
+  const STYLE_KEYS = ['auto','dots','plus','ascii','braille','blocks'];
+
+  /* ---------- cached DOM ---------- */
+  const rGrid  = document.getElementById('rGrid');
+  const rCell  = document.getElementById('rCell');
+  const rCount = document.getElementById('rCount');
+  const rFps   = document.getElementById('rFps');
+
+  /* ---------- resize ---------- */
+  function resize(){
+    stageW = window.innerWidth;
+    stageH = window.innerHeight;
+    dpr = Math.min(2, window.devicePixelRatio||1);
+    stage.width = Math.floor(stageW*dpr);
+    stage.height = Math.floor(stageH*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    if(sourceCanvas) buildGrid();
+  }
+  window.addEventListener('resize', debounce(resize, 150));
+  function debounce(fn, ms){ let t; return function(...a){ clearTimeout(t); t=setTimeout(()=>fn.apply(null,a), ms); }; }
+
+  /* ---------- procedural demo images ---------- */
+  function makeDemoCanvas(id){
+    const c = document.createElement('canvas'); c.width=640; c.height=640;
+    const g = c.getContext('2d'); g.clearRect(0,0,640,640);
+
+    if(id === 'signal'){
+      const grad = g.createRadialGradient(320,320,20,320,320,420);
+      grad.addColorStop(0,'#ffffff'); grad.addColorStop(0.35,'#9a9a9a'); grad.addColorStop(1,'#050505');
+      g.fillStyle = grad; g.fillRect(0,0,640,640);
+      g.strokeStyle = 'rgba(255,255,255,0.7)';
+      for(let r=60; r<300; r+=42){ g.beginPath(); g.arc(320,320,r,0,Math.PI*2); g.lineWidth = 1+((300-r)/300)*4; g.stroke(); }
+      g.fillStyle = '#000'; g.font = '900 96px sans-serif'; g.textAlign='center'; g.textBaseline='middle';
+      g.fillText('SIGNAL', 320, 330);
+    }
+    if(id === 'bust'){
+      const sky = g.createLinearGradient(0,0,0,640);
+      sky.addColorStop(0,'#0a0a0a'); sky.addColorStop(1,'#020202');
+      g.fillStyle = sky; g.fillRect(0,0,640,640);
+      const rim = g.createRadialGradient(230,230,10,320,340,360);
+      rim.addColorStop(0,'#ffffff'); rim.addColorStop(0.5,'#8f8f8f'); rim.addColorStop(1,'#050505');
+      g.fillStyle = rim;
+      g.beginPath(); g.moveTo(140,640); g.quadraticCurveTo(150,430,320,410); g.quadraticCurveTo(490,430,500,640); g.closePath(); g.fill();
+      g.beginPath(); g.ellipse(320,270,120,150,0,0,Math.PI*2); g.fill();
+      const shade = g.createRadialGradient(420,300,20,420,300,220);
+      shade.addColorStop(0,'rgba(0,0,0,0.85)'); shade.addColorStop(1,'rgba(0,0,0,0)');
+      g.fillStyle = shade;
+      g.beginPath(); g.ellipse(320,270,120,150,0,0,Math.PI*2); g.fill();
+      g.beginPath(); g.moveTo(140,640); g.quadraticCurveTo(150,430,320,410); g.quadraticCurveTo(490,430,500,640); g.closePath(); g.fill();
+    }
+    if(id === 'terrain'){
+      const sky = g.createLinearGradient(0,0,0,420);
+      sky.addColorStop(0,'#050505'); sky.addColorStop(1,'#3a3a3a');
+      g.fillStyle = sky; g.fillRect(0,0,640,420);
+      const sunGrad = g.createRadialGradient(460,180,4,460,180,140);
+      sunGrad.addColorStop(0,'#ffffff'); sunGrad.addColorStop(1,'rgba(255,255,255,0)');
+      g.fillStyle = sunGrad; g.beginPath(); g.arc(460,180,140,0,Math.PI*2); g.fill();
+      g.fillStyle = '#fff'; g.beginPath(); g.arc(460,180,46,0,Math.PI*2); g.fill();
+      function ridge(baseY, amp, col){
+        g.fillStyle = col; g.beginPath(); g.moveTo(0,640);
+        for(let x=0; x<=640; x+=20){
+          const y = baseY - Math.sin(x*0.01+col.length)*amp - Math.abs(Math.sin(x*0.023))*amp*0.7;
+          g.lineTo(x,y);
+        }
+        g.lineTo(640,640); g.closePath(); g.fill();
+      }
+      ridge(430, 60, '#1a1a1a'); ridge(490, 90, '#050505');
+      const water = g.createLinearGradient(0,490,0,640);
+      water.addColorStop(0,'#2a2a2a'); water.addColorStop(1,'#050505');
+      g.fillStyle = water; g.fillRect(0,490,640,150);
+    }
+    return c;
+  }
+
+  function makeTextCanvas(text){
+    const c = document.createElement('canvas'); c.width=640; c.height=640;
+    const g = c.getContext('2d');
+    g.fillStyle = '#050505'; g.fillRect(0,0,640,640);
+    g.fillStyle = '#ffffff'; g.textAlign='center'; g.textBaseline='middle';
+    const t = (text||'').trim() || 'ASCII';
+    let fs = 320;
+    g.font = '900 '+fs+'px sans-serif';
+    const w = g.measureText(t).width || 1;
+    fs = Math.min(320, Math.floor(fs * (560 / w)));
+    g.font = '900 '+fs+'px sans-serif';
+    g.fillText(t, 320, 340);
+    return c;
+  }
+
+  const demoCache = {};
+  ['signal','bust','terrain'].forEach(id=>{ demoCache[id] = makeDemoCanvas(id); });
+
+  const thumbWrap = document.getElementById('demoThumbs');
+  const demoLabels = { signal:'SIGNAL', bust:'BUST', terrain:'TERRAIN' };
+  Object.keys(demoCache).forEach(id=>{
+    const btn = document.createElement('button');
+    const label = document.createElement('span'); label.textContent = demoLabels[id];
+    const thumb = document.createElement('canvas'); thumb.width=64; thumb.height=52;
+    thumb.getContext('2d').drawImage(demoCache[id],0,0,64,52);
+    btn.appendChild(thumb); btn.appendChild(label);
+    btn.addEventListener('click', ()=> setSource(demoCache[id]));
+    thumbWrap.appendChild(btn);
+  });
+
+  function setSource(canvasOrImg){
+    const c = document.createElement('canvas');
+    const w = canvasOrImg.width || canvasOrImg.naturalWidth;
+    const h = canvasOrImg.height || canvasOrImg.naturalHeight;
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(canvasOrImg,0,0,w,h);
+    sourceCanvas = c;
+    buildGrid();
+  }
+
+  document.getElementById('fileInput').addEventListener('change', (e)=>{
+    const f = e.target.files[0]; if(!f) return;
+    const img = new Image();
+    const url = URL.createObjectURL(f);
+    img.onload = ()=>{ setSource(img); URL.revokeObjectURL(url); };
+    img.src = url;
+  });
+
+  document.getElementById('textSrcBtn').addEventListener('click', ()=>{
+    setSource(makeTextCanvas(document.getElementById('textSrc').value));
+  });
+  document.getElementById('textSrc').addEventListener('keydown', e=>{
+    if(e.key==='Enter') setSource(makeTextCanvas(e.target.value));
+  });
+
+  /* ---------- grid / particle build ---------- */
+  function buildGrid(){
+    if(!sourceCanvas) return;
+    const frame = computeFrame();
+    curFrame = frame;
+    const availW = frame.w*cfg.fitScale, availH = frame.h*cfg.fitScale;
+    const srcAR = sourceCanvas.width/sourceCanvas.height;
+    let drawW, drawH;
+    if(availW/availH > srcAR){ drawH=availH; drawW=availH*srcAR; } else { drawW=availW; drawH=availW/srcAR; }
+    const drawX = frame.x + (frame.w-drawW)/2, drawY = frame.y + (frame.h-drawH)/2;
+
+    const effCell = Math.max(cfg.cellSize, Math.sqrt((drawW*drawH)/MAX_CELLS));
+    const cols = Math.max(1, Math.floor(drawW/effCell));
+    const rows = Math.max(1, Math.floor(drawH/effCell));
+
+    sampleCanvas.width = cols; sampleCanvas.height = rows;
+    sctx.imageSmoothingEnabled = true;
+    sctx.clearRect(0,0,cols,rows);
+    sctx.drawImage(sourceCanvas, 0,0, cols, rows);
+    let data;
+    try{ data = sctx.getImageData(0,0,cols,rows).data; } catch(e){ return; }
+
+    const cx = drawX+drawW/2, cy = drawY+drawH/2;
+    const maxDist = Math.hypot(drawW/2, drawH/2) || 1;
+
+    particles = [];
+    cellMap = new Map();
+    const ramp = cfg.ramp.length ? cfg.ramp : DEFAULT_RAMP;
+
+    for(let ry=0; ry<rows; ry++){
+      for(let rx=0; rx<cols; rx++){
+        const idx = (ry*cols+rx)*4;
+        let lum = (data[idx]*0.299 + data[idx+1]*0.587 + data[idx+2]*0.114)/255;
+        lum = (lum-0.5)*cfg.contrast + 0.5 + cfg.brightness;
+        lum = Math.min(1, Math.max(0, lum));
+        lum = Math.pow(lum, cfg.gamma);
+        if(lum <= cfg.threshold) continue;
+
+        const x = drawX + (rx+0.5)*effCell;
+        const y = drawY + (ry+0.5)*effCell;
+        const dx = x-cx, dy = y-cy;
+        const dist = Math.hypot(dx,dy) || 0.0001;
+        const angle = Math.atan2(dy,dx);
+        const ang2 = Math.random()*Math.PI*2;
+        const scatterR = maxDist*(1.5+Math.random()*0.7);
+
+        const p = {
+          col:rx, row:ry, x0:x, y0:y, lum,
+          dx: dx/dist, dy: dy/dist, dist, angle,
+          char: ramp[Math.min(ramp.length-1, Math.floor(lum*(ramp.length-1)))],
+          phase: Math.random(), rand2: Math.random(),
+          sx: cx+Math.cos(ang2)*scatterR, sy: cy+Math.sin(ang2)*scatterR,
+          orderIndex: particles.length
+        };
+        particles.push(p);
+        cellMap.set(ry*cols+rx, p);
+      }
+    }
+
+    gridMeta = { cols, rows, cellPx:effCell, cx, cy, maxDist, drawX, drawY, drawW, drawH };
+    reveal = new Float32Array(cols*rows);
+    rainCols = Array.from({length:cols}, ()=>({
+      head:-Math.random()*rows*1.6, speed:0.35+Math.random()*0.9, trail:6+Math.floor(Math.random()*10)
+    }));
+
+    rGrid.textContent  = cols + '×' + rows;
+    rCell.textContent  = (Math.round(effCell*10)/10);
+    rCount.textContent = particles.length;
+
+    const capped = effCell > cfg.cellSize + 0.05;
+    const capHint = document.getElementById('cellCapHint');
+    capHint.classList.toggle('hide', !capped);
+    if(capped) capHint.textContent = 'capped at '+(Math.round(effCell*10)/10)+'px — density limit '+(MAX_CELLS/1000)+'k cells. shrink the canvas frame to go finer.';
+  }
+
+  /* ---------- preset motion ---------- */
+  const RAIN_CHARS = '01<>[]{}/\\|=+*#$%&';
+  function pseudo(a,b,c){ const v = Math.sin(a*127.1 + b*311.7 + c*74.3) * 43758.5453; return v - Math.floor(v); }
+
+  const presets = {
+    static(p){ return { x:p.x0, y:p.y0, s:1, a:1 }; },
+
+    flow(p,t){
+      const local = ((t*0.16*cfg.speed) + p.phase) % 1;
+      const travel = local * (42*cfg.intensity);
+      const fadeIn=0.25, fadeOut=0.4; let a=1;
+      if(local<fadeIn) a = local/fadeIn; else if(local>1-fadeOut) a = (1-local)/fadeOut;
+      return { x:p.x0+p.dx*travel, y:p.y0+p.dy*travel, s:1, a };
+    },
+
+    swirl(p,t){
+      const near = 1 - Math.min(1, p.dist/gridMeta.maxDist);
+      const swirlAmt = near*1.5*cfg.intensity;
+      const ang = p.angle + Math.sin(t*0.22*cfg.speed + p.phase*6.283)*swirlAmt*0.7 + t*0.06*cfg.speed*cfg.intensity;
+      const windX = Math.cos(t*0.3*cfg.speed)*7*cfg.intensity;
+      const windY = Math.sin(t*0.21*cfg.speed + p.rand2*6)*5*cfg.intensity;
+      return { x:gridMeta.cx+Math.cos(ang)*p.dist+windX, y:gridMeta.cy+Math.sin(ang)*p.dist+windY, s:1, a:1 };
+    },
+
+    assemble(p,t){
+      const dur = 3.2/Math.max(0.15,cfg.speed);
+      const raw = (t/dur) % 2;
+      const tri = raw<1 ? raw : 2-raw;
+      const eased = tri*tri*(3-2*tri);
+      return { x:p.sx+(p.x0-p.sx)*eased, y:p.sy+(p.y0-p.sy)*eased, s:0.5+0.5*eased, a:0.12+0.88*eased };
+    },
+
+    breathe(p,t){
+      const s = 1 + 0.5*cfg.intensity*Math.sin(t*0.7*cfg.speed + p.phase*6.283);
+      const flicker = 0.6 + 0.4*Math.sin(t*3.2*cfg.speed + p.rand2*40);
+      return { x:p.x0, y:p.y0, s:Math.max(0.05,s), a:Math.max(0.08,Math.min(1,flicker)) };
+    },
+
+    ripple(p,t){
+      const wave = Math.sin(p.dist*0.06 - t*1.7*cfg.speed);
+      const amp = 12*cfg.intensity*(1-Math.min(1,p.dist/gridMeta.maxDist));
+      return { x:p.x0+p.dx*wave*amp, y:p.y0+p.dy*wave*amp, s:Math.max(0.1,1+0.35*wave), a:1 };
+    },
+
+    wave(p,t){
+      const dy = Math.sin(p.x0*0.02 - t*2.2*cfg.speed + p.phase)*10*cfg.intensity;
+      const dx = Math.sin(p.y0*0.02 - t*1.4*cfg.speed)*3*cfg.intensity;
+      return { x:p.x0+dx, y:p.y0+dy, s:1, a:1 };
+    },
+
+    orbit(p,t){
+      const rad = (2 + 4*cfg.intensity) * (0.4+0.6*p.rand2);
+      const sp = t*1.2*cfg.speed + p.phase*6.283;
+      return { x:p.x0+Math.cos(sp)*rad, y:p.y0+Math.sin(sp)*rad, s:1, a:1 };
+    },
+
+    fire(p,t){
+      const rise = ((t*0.7*cfg.speed + p.phase) % 1);
+      const y = p.y0 - rise*24*cfg.intensity;
+      const x = p.x0 + Math.sin(t*3*cfg.speed + p.rand2*20)*3*cfg.intensity;
+      const s = 1 + 0.4*Math.sin(t*6*cfg.speed + p.rand2*10);
+      return { x, y, s:Math.max(0.15,s), a:Math.max(0.05, 1-rise) };
+    },
+
+    glitch(p,t){
+      const band = Math.floor(p.row/3);
+      const gt = Math.floor(t*8*cfg.speed);
+      let x=p.x0, y=p.y0, a=1;
+      const n = pseudo(band, gt, 7);
+      if(n>0.72) x += (pseudo(band,gt,3)-0.5)*44*cfg.intensity;
+      if(pseudo(p.col,gt,11) > 0.985) a = 0.18;
+      return { x, y, s:1, a };
+    },
+
+    typewriter(p){
+      const t = window.__scanT || 0;
+      const total = Math.max(1, particles.length);
+      const cycle = total * 1.3;
+      const head = (t*total*0.22*cfg.speed) % cycle;
+      const d = head - p.orderIndex;
+      let a;
+      if(d < 0) a = 0.06;
+      else if(d < 5) a = 1;
+      else a = 0.85;
+      return { x:p.x0, y:p.y0, s:1, a };
+    }
+  };
+
+  /* ---------- interaction layer (composes on top of any preset) ---------- */
+  const waves = [];              // shockwave clicks: {x, y, t0}
+  const wakeTrail = [];          // recent cursor positions: {x, y, t0}
+  const WAVE_LIFE = 1.4, WAKE_LIFE = 0.8;
+  const SCRAMBLE_CHARS = '@#%&$*+=<>/\\|?!';
+
+  function pruneInteractions(t){
+    while(waves.length && t - waves[0].t0 > WAVE_LIFE) waves.shift();
+    while(wakeTrail.length && t - wakeTrail[0].t0 > WAKE_LIFE) wakeTrail.shift();
+  }
+
+  // mutates r {x,y,s,a}; returns replacement glyph or null
+  function applyInteraction(p, r, t, glyph){
+    const mode = cfg.interact;
+    if(mode === 'none') return null;
+    const R = cfg.intRadius;
+
+    if(mode === 'magnet' && mouse.active){
+      const dx = r.x - mouse.x, dy = r.y - mouse.y;
+      const d2 = dx*dx + dy*dy;
+      if(d2 < R*R){
+        const d = Math.sqrt(d2)||1;
+        const force = (1 - d/R) * R*0.45 * mouse.dir;
+        r.x += (dx/d)*force; r.y += (dy/d)*force;
+      }
+      return null;
+    }
+
+    if(mode === 'shockwave'){
+      for(let i=0;i<waves.length;i++){
+        const w = waves[i];
+        const age = t - w.t0;
+        const front = age * R * 3.2;            // expanding ring
+        const dx = r.x - w.x, dy = r.y - w.y;
+        const d = Math.hypot(dx,dy)||1;
+        const off = d - front;
+        const band = R*0.5;
+        if(Math.abs(off) < band){
+          const decay = 1 - age/WAVE_LIFE;
+          const push = (1 - Math.abs(off)/band) * R*0.28 * decay;
+          r.x += (dx/d)*push; r.y += (dy/d)*push;
+          r.s *= 1 + 0.5*(1 - Math.abs(off)/band)*decay;
+        }
+      }
+      return null;
+    }
+
+    if(mode === 'spotlight'){
+      if(!mouse.active){ return null; }
+      const d = Math.hypot(r.x - mouse.x, r.y - mouse.y);
+      const inside = Math.max(0, 1 - d/R);
+      r.a = r.a * (0.14 + 0.1*inside) + inside*0.86;
+      r.s *= 1 + 0.25*inside;
+      return null;
+    }
+
+    if(mode === 'scramble' && mouse.active){
+      const d = Math.hypot(r.x - mouse.x, r.y - mouse.y);
+      if(d < R){
+        const heat = 1 - d/R;
+        if(glyph){
+          const frame = Math.floor(t*18);
+          if(pseudo(p.col, p.row, frame) < heat*0.9){
+            return SCRAMBLE_CHARS[Math.floor(pseudo(p.row, frame, p.col)*SCRAMBLE_CHARS.length)];
+          }
+        } else {
+          r.x += (pseudo(p.col, p.row, Math.floor(t*20))-0.5) * heat * 10;
+          r.y += (pseudo(p.row, p.col, Math.floor(t*20))-0.5) * heat * 10;
+        }
+      }
+      return null;
+    }
+
+    if(mode === 'wake'){
+      for(let i=0;i<wakeTrail.length;i++){
+        const w = wakeTrail[i];
+        const age = t - w.t0;
+        const decay = 1 - age/WAKE_LIFE;
+        const dx = r.x - w.x, dy = r.y - w.y;
+        const d2 = dx*dx + dy*dy;
+        const rr = R*0.6;
+        if(d2 < rr*rr){
+          const d = Math.sqrt(d2)||1;
+          const push = (1 - d/rr) * rr*0.35 * decay;
+          r.x += (dx/d)*push; r.y += (dy/d)*push;
+        }
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /* ---------- render ---------- */
+  let lastTime = performance.now();
+  let fpsAcc=0, fpsFrames=0, fpsShown=0;
+  let wallT = 0;
+
+  function activeStyle(){ return cfg.style==='auto' ? (autoStyleMap[cfg.preset]||'dots') : cfg.style; }
+  function isGlyph(style){ return style==='ascii' || style==='braille' || style==='blocks'; }
+  function glyphFor(style, p){
+    if(style==='ascii') return p.char;
+    const ramp = style==='braille' ? BRAILLE_RAMP : BLOCK_RAMP;
+    return ramp[Math.min(ramp.length-1, Math.floor(p.lum*(ramp.length-1)))];
+  }
+  function setGlyphFont(cellPx, scale){
+    ctx.font = Math.max(3, cellPx*(scale||1.15)) + 'px ' + MONO;
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+  }
+
+  function drawShape(style, x, y, size, alpha, char, cellPx, colorOverride){
+    if(alpha<=0.01) return;
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.fillStyle = colorOverride || cfg.fg;
+    if(style === 'dots'){
+      const r = Math.max(0.2, cellPx*0.34*size);
+      if(r < 1.5){ ctx.fillRect(x-r, y-r, r*2, r*2); }        // sub-pixel: square ≈ circle, 3× faster
+      else { ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill(); }
+    } else if(style === 'plus'){
+      const sz = cellPx*0.9*size;
+      const th = Math.max(1, sz*0.28);
+      ctx.fillRect(x-sz/2, y-th/2, sz, th);
+      ctx.fillRect(x-th/2, y-sz/2, th, sz);
+    } else {
+      ctx.fillText(char, x, y);
+    }
+  }
+
+  function render(now){
+    const dt = Math.min(0.05, (now-lastTime)/1000);
+    lastTime = now;
+    fpsAcc += dt; fpsFrames++;
+    if(fpsAcc>0.5){ fpsShown = Math.round(fpsFrames/fpsAcc); fpsAcc=0; fpsFrames=0; }
+    rFps.textContent = fpsShown;
+
+    const f = curFrame.w ? curFrame : { x:0, y:0, w:stageW, h:stageH };
+    const framed = !(f.w >= stageW-0.5 && f.h >= stageH-0.5);
+
+    // matte outside the frame, clean ground inside it
+    ctx.fillStyle = framed ? darken(cfg.bg, 0.45) : cfg.bg;
+    ctx.fillRect(0,0,stageW,stageH);
+    if(framed){ ctx.fillStyle = cfg.bg; ctx.fillRect(f.x, f.y, f.w, f.h); }
+
+    if(sourceCanvas && particles.length){
+      const t = window.__scanT || 0;
+      wallT += dt;                       // interactions run even when paused
+      pruneInteractions(wallT);
+      const style = activeStyle();
+      const glyph = isGlyph(style);
+      const cellPx = gridMeta.cellPx;
+      if(glyph) setGlyphFont(cellPx, style==='blocks' ? 1.28 : 1.15);
+
+      if(framed){ ctx.save(); ctx.beginPath(); ctx.rect(f.x, f.y, f.w, f.h); ctx.clip(); }
+
+      if(cfg.preset === 'rain'){
+        renderRain(t, dt, style, glyph, cellPx);
+      } else {
+        const fn = presets[cfg.preset] || presets.static;
+        const spot = cfg.interact === 'spotlight';
+        for(let i=0;i<particles.length;i++){
+          const p = particles[i];
+          const r = fn(p, t);
+          const swap = applyInteraction(p, r, wallT, glyph);
+          const sizeScale = cfg.minSize + (cfg.maxSize-cfg.minSize)*p.lum;
+          let ch = glyph ? (swap || glyphFor(style, p)) : null;
+          const alpha = spot ? r.a : r.a*(0.35+0.65*p.lum);
+          drawShape(style, r.x, r.y, r.s*sizeScale, alpha, ch, cellPx);
+        }
+      }
+      ctx.globalAlpha = 1;
+      if(framed){ ctx.restore(); }
+      if(cfg.playing) window.__scanT = t + dt;
+    }
+
+    if(framed){
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(f.x+0.5, f.y+0.5, f.w-1, f.h-1);
+    }
+
+    requestAnimationFrame(render);
+  }
+
+  function renderRain(t, dt, style, glyph, cellPx){
+    const cols = gridMeta.cols, rows = gridMeta.rows;
+    if(cols===0 || rows===0) return;
+
+    for(let i=0;i<reveal.length;i++) reveal[i] *= 0.965;
+
+    for(let i=0;i<particles.length;i++){
+      const p = particles[i];
+      const rv = reveal[p.row*cols+p.col];
+      const a = (0.05 + 0.9*rv) * (0.3+0.7*p.lum);
+      const sizeScale = cfg.minSize + (cfg.maxSize-cfg.minSize)*p.lum;
+      const ch = glyph ? glyphFor(style, p) : null;
+      drawShape(style, p.x0, p.y0, sizeScale*(0.6+0.4*rv), a, ch, cellPx);
+    }
+
+    const frame = Math.floor(t*14);
+    ctx.font = Math.max(3, cellPx*1.1) + 'px ' + MONO;
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+
+    for(let c=0;c<cols;c++){
+      const rc = rainCols[c];
+      rc.head += rc.speed * cfg.speed * dt * 22 * Math.max(0.2, cfg.intensity);
+      if(rc.head - rc.trail > rows){
+        rc.head = -Math.random()*rows*0.8 - rc.trail;
+        rc.speed = 0.35+Math.random()*0.9;
+        rc.trail = 6+Math.floor(Math.random()*10);
+      }
+      for(let k=0;k<rc.trail;k++){
+        const row = Math.floor(rc.head) - k;
+        if(row<0 || row>=rows) continue;
+        const idx = row*cols+c;
+        const isHead = k===0;
+        const glyphAlpha = isHead ? 1 : Math.max(0, 1-(k/rc.trail));
+        const chr = RAIN_CHARS[Math.floor(pseudo(c,row,frame)*RAIN_CHARS.length)];
+        const x = gridMeta.drawX + (c+0.5)*cellPx;
+        const y = gridMeta.drawY + (row+0.5)*cellPx;
+        ctx.globalAlpha = glyphAlpha*0.9;
+        ctx.fillStyle = isHead ? cfg.accent : cfg.fg;
+        ctx.fillText(chr, x, y);
+        if(cellMap.has(idx)) reveal[idx] = Math.max(reveal[idx], isHead?1:0.55);
+      }
+    }
+  }
+
+  window.__scanT = 0;
+  requestAnimationFrame(render);
+
+  /* ---------- pointer interaction ---------- */
+  stage.addEventListener('pointermove', e=>{
+    const r = stage.getBoundingClientRect();
+    mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top; mouse.active = true;
+    if(cfg.interact === 'wake'){
+      const last = wakeTrail[wakeTrail.length-1];
+      if(!last || Math.hypot(mouse.x-last.x, mouse.y-last.y) > 14){
+        wakeTrail.push({ x:mouse.x, y:mouse.y, t0:wallT });
+        if(wakeTrail.length > 24) wakeTrail.shift();
+      }
+    }
+  });
+  stage.addEventListener('pointerleave', ()=> mouse.active = false);
+  stage.addEventListener('pointerdown', e=>{
+    if(cfg.interact === 'magnet'){ mouse.dir *= -1; }
+    else if(cfg.interact === 'shockwave'){
+      const r = stage.getBoundingClientRect();
+      waves.push({ x:e.clientX-r.left, y:e.clientY-r.top, t0:wallT });
+      if(waves.length > 6) waves.shift();
+    }
+  });
+
+  /* ---------- UI sync ---------- */
+  const styleBtns = document.querySelectorAll('#styleButtons .btn');
+  function refreshStyleBtns(){ styleBtns.forEach(b=> b.classList.toggle('active', b.dataset.style===cfg.style)); }
+  function refreshPalBtns(){
+    document.querySelectorAll('#palettes .pal').forEach(b=>{
+      const p = PALETTES[b.dataset.pal];
+      b.classList.toggle('active', p && p.bg===cfg.bg && p.fg===cfg.fg && p.accent===cfg.accent);
+    });
+  }
+  function refreshCanvasBtns(){
+    document.querySelectorAll('#canvasPresets .btn').forEach(b=> b.classList.toggle('active', b.dataset.cv===cfg.canvasPreset));
+    document.getElementById('customDims').classList.toggle('hide', cfg.canvasPreset!=='custom');
+  }
+  const INTERACT_HINTS = {
+    none:      'layers on top of any motion preset.',
+    magnet:    'hover to bend cells — click to flip attract / repel.',
+    shockwave: 'click anywhere to emit an expanding ring.',
+    spotlight: 'cursor reveals — everything else falls to a whisper.',
+    scramble:  'glyphs churn under the cursor, settle when it leaves.',
+    wake:      'drag across the canvas — cells part and spring back.'
+  };
+  function refreshInteractBtns(){
+    document.querySelectorAll('#interactButtons .btn').forEach(b=> b.classList.toggle('active', b.dataset.int===cfg.interact));
+    document.getElementById('interactHint').textContent = INTERACT_HINTS[cfg.interact] || INTERACT_HINTS.none;
+  }
+  function refreshFxBtns(){
+    document.getElementById('fxScan').classList.toggle('active', cfg.fxScan);
+    document.getElementById('fxSweep').classList.toggle('active', cfg.fxSweep);
+    document.querySelector('.scanlines').classList.toggle('hide', !cfg.fxScan);
+    document.querySelector('.sweep').classList.toggle('hide', !cfg.fxSweep);
+  }
+  function setControl(id, val, labelId, fmt){
+    const el = document.getElementById(id); if(el) el.value = val;
+    if(labelId){ const l = document.getElementById(labelId); if(l) l.textContent = fmt ? fmt(val) : val; }
+  }
+  function syncUI(){
+    setControl('cellSize',   cfg.cellSize);
+    setControl('cellSizeNum', Math.round(cfg.cellSize*10)/10);
+    setControl('canvasW',    cfg.canvasW);
+    setControl('canvasH',    cfg.canvasH);
+    setControl('threshold',  cfg.threshold,  'v_thresh',    v=>(+v).toFixed(2));
+    setControl('contrast',   cfg.contrast,   'v_contrast',  v=>(+v).toFixed(2));
+    setControl('brightness', cfg.brightness, 'v_bright',    v=>(+v).toFixed(2));
+    setControl('gamma',      cfg.gamma,      'v_gamma',     v=>(+v).toFixed(2));
+    setControl('fitScale',   cfg.fitScale,   'v_fit',       v=>(+v).toFixed(2));
+    setControl('speed',      cfg.speed,      'v_speed',     v=>(+v).toFixed(2)+'×');
+    setControl('intensity',  cfg.intensity,  'v_intensity', v=>(+v).toFixed(2)+'×');
+    setControl('minSize',    cfg.minSize,    'v_minsize',   v=>(+v).toFixed(2));
+    setControl('maxSize',    cfg.maxSize,    'v_maxsize',   v=>(+v).toFixed(2));
+    setControl('intRadius',  cfg.intRadius,  'v_intradius', v=>Math.round(v)+'px');
+    document.getElementById('ramp').value = cfg.ramp;
+    document.getElementById('bgColor').value = cfg.bg;
+    document.getElementById('fgColor').value = cfg.fg;
+    document.getElementById('accColor').value = cfg.accent;
+    document.getElementById('presetSelect').value = cfg.preset;
+    document.getElementById('playPause').textContent = cfg.playing ? '❚❚ pause' : '▶ play';
+    refreshStyleBtns(); refreshPalBtns(); refreshCanvasBtns(); refreshInteractBtns(); refreshFxBtns();
+  }
+
+  /* ---------- slider wiring ---------- */
+  const labelMap = { threshold:'v_thresh', contrast:'v_contrast', brightness:'v_bright', gamma:'v_gamma', fitScale:'v_fit', speed:'v_speed', intensity:'v_intensity' };
+  function bindSlider(id, key, fmt, rebuild){
+    const el = document.getElementById(id);
+    el.addEventListener('input', ()=>{
+      cfg[key] = parseFloat(el.value);
+      const label = document.getElementById(labelMap[id]);
+      if(label) label.textContent = fmt(cfg[key]);
+      if(rebuild) buildGrid();
+    });
+  }
+  const debouncedBuild = debounce(buildGrid, 60);
+  document.getElementById('cellSize').addEventListener('input', e=>{
+    cfg.cellSize = parseFloat(e.target.value);
+    document.getElementById('cellSizeNum').value = Math.round(cfg.cellSize*10)/10;
+    debouncedBuild();
+  });
+  bindSlider('threshold','threshold', v=>v.toFixed(2), true);
+  bindSlider('contrast','contrast', v=>v.toFixed(2), true);
+  bindSlider('brightness','brightness', v=>v.toFixed(2), true);
+  bindSlider('gamma','gamma', v=>v.toFixed(2), true);
+  bindSlider('fitScale','fitScale', v=>v.toFixed(2), true);
+  bindSlider('speed','speed', v=>v.toFixed(2)+'×', false);
+  bindSlider('intensity','intensity', v=>v.toFixed(2)+'×', false);
+
+  document.getElementById('minSize').addEventListener('input', e=>{
+    cfg.minSize = parseFloat(e.target.value);
+    document.getElementById('v_minsize').textContent = cfg.minSize.toFixed(2);
+  });
+  document.getElementById('maxSize').addEventListener('input', e=>{
+    cfg.maxSize = parseFloat(e.target.value);
+    document.getElementById('v_maxsize').textContent = cfg.maxSize.toFixed(2);
+  });
+  document.getElementById('ramp').addEventListener('input', e=>{ cfg.ramp = e.target.value || DEFAULT_RAMP; buildGrid(); });
+
+  /* ---------- cell size (numeric, exact) ---------- */
+  const cellNum = document.getElementById('cellSizeNum');
+  function applyCellNum(){
+    let v = Math.round(parseFloat(cellNum.value)*10)/10;
+    if(!isFinite(v)) return;
+    v = Math.min(64, Math.max(0.1, v));
+    cfg.cellSize = v;
+    cellNum.value = v;
+    const slider = document.getElementById('cellSize');
+    slider.value = Math.min(parseFloat(slider.max), v);
+    buildGrid();
+  }
+  cellNum.addEventListener('change', applyCellNum);
+  cellNum.addEventListener('keydown', e=>{ if(e.key==='Enter'){ applyCellNum(); cellNum.blur(); } });
+
+  /* ---------- canvas frame ---------- */
+  document.querySelectorAll('#canvasPresets .btn').forEach(b=>{
+    b.addEventListener('click', ()=>{ cfg.canvasPreset = b.dataset.cv; refreshCanvasBtns(); buildGrid(); });
+  });
+  function applyCustomDims(){
+    const w = Math.min(4096, Math.max(64, Math.round(parseFloat(document.getElementById('canvasW').value)||0)));
+    const h = Math.min(4096, Math.max(64, Math.round(parseFloat(document.getElementById('canvasH').value)||0)));
+    cfg.canvasW = w; cfg.canvasH = h;
+    document.getElementById('canvasW').value = w;
+    document.getElementById('canvasH').value = h;
+    if(cfg.canvasPreset === 'custom') buildGrid();
+  }
+  document.getElementById('canvasW').addEventListener('change', applyCustomDims);
+  document.getElementById('canvasH').addEventListener('change', applyCustomDims);
+
+  /* ---------- interaction + overlay controls ---------- */
+  document.querySelectorAll('#interactButtons .btn').forEach(b=>{
+    b.addEventListener('click', ()=>{
+      cfg.interact = b.dataset.int;
+      waves.length = 0; wakeTrail.length = 0;
+      refreshInteractBtns();
+    });
+  });
+  document.getElementById('intRadius').addEventListener('input', e=>{
+    cfg.intRadius = parseFloat(e.target.value);
+    document.getElementById('v_intradius').textContent = Math.round(cfg.intRadius)+'px';
+  });
+  document.getElementById('fxScan').addEventListener('click', ()=>{ cfg.fxScan = !cfg.fxScan; refreshFxBtns(); });
+  document.getElementById('fxSweep').addEventListener('click', ()=>{ cfg.fxSweep = !cfg.fxSweep; refreshFxBtns(); });
+
+  document.getElementById('bgColor').addEventListener('input', e=>{ cfg.bg = e.target.value; refreshPalBtns(); });
+  document.getElementById('fgColor').addEventListener('input', e=>{ cfg.fg = e.target.value; refreshPalBtns(); });
+  document.getElementById('accColor').addEventListener('input', e=>{ cfg.accent = e.target.value; refreshPalBtns(); });
+
+  document.getElementById('presetSelect').addEventListener('change', e=> cfg.preset = e.target.value);
+
+  styleBtns.forEach(b=> b.addEventListener('click', ()=>{ cfg.style=b.dataset.style; refreshStyleBtns(); }));
+
+  /* ---------- palettes ---------- */
+  const palWrap = document.getElementById('palettes');
+  Object.keys(PALETTES).forEach(name=>{
+    const p = PALETTES[name];
+    const b = document.createElement('button');
+    b.className = 'pal'; b.dataset.pal = name; b.title = name;
+    b.style.background = p.bg;
+    b.innerHTML = '<i style="background:'+p.fg+'"></i><i style="background:'+p.accent+'"></i><span>'+name+'</span>';
+    b.addEventListener('click', ()=>{
+      cfg.bg=p.bg; cfg.fg=p.fg; cfg.accent=p.accent;
+      document.getElementById('bgColor').value=p.bg;
+      document.getElementById('fgColor').value=p.fg;
+      document.getElementById('accColor').value=p.accent;
+      refreshPalBtns();
+    });
+    palWrap.appendChild(b);
+  });
+
+  /* ---------- transport ---------- */
+  document.getElementById('playPause').addEventListener('click', function(){
+    cfg.playing = !cfg.playing;
+    this.textContent = cfg.playing ? '❚❚ pause' : '▶ play';
+  });
+
+  document.getElementById('resetBtn').addEventListener('click', ()=>{
+    Object.assign(cfg, DEFAULTS);
+    syncUI(); buildGrid();
+  });
+
+  document.getElementById('randomBtn').addEventListener('click', randomize);
+  function randomize(){
+    const pick = arr => arr[Math.floor(Math.random()*arr.length)];
+    cfg.preset = pick(MOTION_KEYS);
+    cfg.style  = pick(STYLE_KEYS);
+    cfg.speed  = +(0.6 + Math.random()*1.3).toFixed(2);
+    cfg.intensity = +(0.6 + Math.random()*1.4).toFixed(2);
+    const pal = PALETTES[pick(Object.keys(PALETTES))];
+    cfg.bg = pal.bg; cfg.fg = pal.fg; cfg.accent = pal.accent;
+    cfg.playing = true;
+    syncUI();
+  }
+
+  /* ---------- export ---------- */
+  document.getElementById('saveBtn').addEventListener('click', ()=>{
+    const f = curFrame.w ? curFrame : { x:0, y:0, w:stageW, h:stageH };
+    const sx=f.x*dpr, sy=f.y*dpr, sw=Math.max(1,f.w*dpr), sh=Math.max(1,f.h*dpr);
+    let outW = Math.round(sw), outH = Math.round(sh);
+    if(cfg.canvasPreset === 'custom'){ outW = Math.round(cfg.canvasW); outH = Math.round(cfg.canvasH); }
+    const tmp = document.createElement('canvas'); tmp.width = outW; tmp.height = outH;
+    const tc = tmp.getContext('2d');
+    tc.fillStyle = cfg.bg; tc.fillRect(0,0,outW,outH);
+    tc.drawImage(stage, sx, sy, sw, sh, 0, 0, outW, outH);
+    const link = document.createElement('a');
+    link.download = 'particle-scanner-frame.png';
+    link.href = tmp.toDataURL('image/png');
+    link.click();
+  });
+
+  document.getElementById('saveTxtBtn').addEventListener('click', ()=>{
+    if(!particles.length) return;
+    const { cols, rows } = gridMeta;
+    const ramp = cfg.ramp.length ? cfg.ramp : DEFAULT_RAMP;
+    const grid = Array.from({length:rows}, ()=> new Array(cols).fill(' '));
+    for(const p of particles){
+      grid[p.row][p.col] = ramp[Math.min(ramp.length-1, Math.floor(p.lum*(ramp.length-1)))];
+    }
+    const txt = grid.map(r=> r.join('').replace(/\s+$/,'')).join('\n');
+    const blob = new Blob([txt], { type:'text/plain' });
+    const link = document.createElement('a');
+    link.download = 'particle-scanner-art.txt';
+    link.href = URL.createObjectURL(blob);
+    link.click();
+    setTimeout(()=> URL.revokeObjectURL(link.href), 1000);
+  });
+
+  document.getElementById('consoleToggle').addEventListener('click', ()=>{
+    document.getElementById('panel').classList.toggle('hidden');
+  });
+
+  /* ---------- keyboard ---------- */
+  window.addEventListener('keydown', e=>{
+    const tag = (e.target && e.target.tagName) || '';
+    if(tag==='INPUT' || tag==='SELECT' || tag==='TEXTAREA') return;
+    const k = e.key.toLowerCase();
+    if(k===' '){ e.preventDefault(); document.getElementById('playPause').click(); }
+    else if(k==='r'){ randomize(); }
+    else if(k==='s'){ document.getElementById('saveBtn').click(); }
+    else if(k==='c'){ document.getElementById('consoleToggle').click(); }
+  });
+
+  /* ---------- boot ---------- */
+  if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+    cfg.playing = false;
+    document.getElementById('playPause').textContent = '▶ play';
+  }
+  if(window.innerWidth < 640){
+    document.getElementById('panel').classList.add('hidden');
+  }
+  refreshStyleBtns(); refreshPalBtns(); refreshCanvasBtns(); refreshInteractBtns(); refreshFxBtns();
+  resize();
+  setSource(demoCache.bust);
+})();
+</script>
+</body>
+</html>
